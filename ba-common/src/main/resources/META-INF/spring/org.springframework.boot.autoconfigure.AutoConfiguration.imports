@@ -1,0 +1,6 @@
+com.ba.common.config.CommonAutoConfiguration
+com.ba.common.config.MvcConfig
+com.ba.common.config.AuthPropertiesAutoConfiguration
+com.ba.common.config.SecurityConfig
+com.ba.common.config.MybatisConfig
+com.ba.common.config.OssConfig

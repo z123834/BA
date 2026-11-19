@@ -1,0 +1,47 @@
+server:
+  port: 8082
+spring:
+  application:
+    name: shop-service
+  servlet:
+    multipart:
+      # 业务层限单张 10MB（LOGO_SPEC），容器值略大留编码余量
+      max-file-size: 12MB
+      max-request-size: 20MB
+  config:
+    import:
+      - optional:nacos:ba-jdbc.yaml
+      - optional:nacos:ba-swagger.yaml
+      - optional:nacos:ba-log.yaml
+      - optional:nacos:ba-redis.yaml
+      - optional:nacos:ba-oss.yaml
+  cloud:
+    nacos:
+      #中间件地址与账号一律走环境变量占位（.env 注入，见 readme），真实值不进公开仓库；
+      #本地未配置这些变量时服务起不来属预期行为
+      server-addr: ${NACOS_SERVER_ADDR}
+      discovery:
+        namespace: zjw-dev
+        username: ${NACOS_USERNAME}
+        password: ${NACOS_PASSWORD}
+      config:
+        namespace: zjw-dev
+        file-extension: yaml
+        username: ${NACOS_USERNAME}
+        password: ${NACOS_PASSWORD}
+ba:
+  swagger:
+    package: com.ba.shop.controller
+  db:
+    database: ba-shop
+  redis:
+    pw: ${REDIS_PASSWORD}
+  oss:
+    id: ${OSS_KEY_ID}
+    pw: ${OSS_KEY_SECRET}
+  ai:
+    #本地 yaml 直配，不走 Nacos。key 仍从环境变量取（.env / IDEA 运行配置），不要把明文 key 提交进 git
+    enable: true
+    base-url: https://api.deepseek.com
+    model: deepseek-chat
+    api-key: ${DEEPSEEK_API_KEY}

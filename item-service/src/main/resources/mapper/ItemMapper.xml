@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ba.item.mapper.ItemMapper">
+
+    <!-- 单表条件计数走 MyBatis-Plus（见 CategoryServiceImpl.deleteCategory），此处暂无自定义 SQL -->
+</mapper>

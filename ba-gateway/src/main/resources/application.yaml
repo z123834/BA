@@ -1,0 +1,30 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: gateway
+  config:
+    import:
+      - optional:nacos:ba-log.yaml
+      - optional:nacos:ba-redis.yaml
+      - optional:nacos:ba-exclude.yaml
+  cloud:
+    nacos:
+      #中间件地址与账号一律走环境变量占位（.env 注入，见 readme），真实值不进公开仓库；
+      #本地未配置这些变量时服务起不来属预期行为
+      server-addr: ${NACOS_SERVER_ADDR}
+      discovery:
+        namespace: zjw-dev
+        username: ${NACOS_USERNAME}
+        password: ${NACOS_PASSWORD}
+      config:
+        namespace: zjw-dev
+        file-extension: yaml
+        username: ${NACOS_USERNAME}
+        password: ${NACOS_PASSWORD}
+  codec:
+    max-in-memory-size: 10MB
+ba:
+  jwt:
+    pub-key-location: classpath:ba-public.cer
+    token-ttl: 30m

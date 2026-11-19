@@ -1,0 +1,51 @@
+server:
+  port: 8081
+spring:
+  application:
+    name: user-service
+  servlet:
+    multipart:
+      # 原先没有任何配置，头像上传实际受 Spring 默认 1MB 限制（比业务层的上限更严）。
+      # 业务层限单张 10MB（ICON_SPEC），容器值略大留编码余量。
+      max-file-size: 12MB
+      max-request-size: 20MB
+  config:
+    import:
+      - optional:nacos:ba-jdbc.yaml
+      - optional:nacos:ba-swagger.yaml
+      - optional:nacos:ba-log.yaml
+      - optional:nacos:ba-redis.yaml
+      - optional:nacos:ba-oss.yaml
+  cloud:
+    nacos:
+      #中间件地址与账号一律走环境变量占位（.env 注入，见 readme），真实值不进公开仓库；
+      #本地未配置这些变量时服务起不来属预期行为
+      server-addr: ${NACOS_SERVER_ADDR}
+      discovery:
+        namespace: zjw-dev
+        username: ${NACOS_USERNAME}
+        password: ${NACOS_PASSWORD}
+        naming-load-cache-at-start: true
+        watch-delay: 1000
+      config:
+        namespace: zjw-dev
+        file-extension: yaml
+        username: ${NACOS_USERNAME}
+        password: ${NACOS_PASSWORD}
+ba:
+  swagger:
+    package: com.ba.user.controller
+  db:
+    database: ba-user
+  redis:
+    pw: ${REDIS_PASSWORD}
+  oss:
+    id: ${OSS_KEY_ID}
+    pw: ${OSS_KEY_SECRET}
+wx:
+  miniapp:
+    # 留空则微信登录接口返回「未启用」而不是发起注定失败的请求；填上即启用，无需改代码
+    app-id: ${WX_APP_ID:}
+    app-secret: ${WX_APP_SECRET:}
+
+

@@ -1,0 +1,32 @@
+server:
+  port: 8087
+spring:
+  application:
+    name: voucher-service
+  config:
+    import:
+      - optional:nacos:ba-jdbc.yaml
+      - optional:nacos:ba-swagger.yaml
+      - optional:nacos:ba-log.yaml
+      - optional:nacos:ba-redis.yaml
+  cloud:
+    nacos:
+      #中间件地址与账号一律走环境变量占位（.env 注入，见 readme），真实值不进公开仓库；
+      #本地未配置这些变量时服务起不来属预期行为
+      server-addr: ${NACOS_SERVER_ADDR}
+      discovery:
+        namespace: zjw-dev
+        username: ${NACOS_USERNAME}
+        password: ${NACOS_PASSWORD}
+      config:
+        namespace: zjw-dev
+        file-extension: yaml
+        username: ${NACOS_USERNAME}
+        password: ${NACOS_PASSWORD}
+ba:
+  swagger:
+    package: com.ba.voucher.controller
+  db:
+    database: ba-voucher
+  redis:
+    pw: ${REDIS_PASSWORD}
