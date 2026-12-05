@@ -2,7 +2,6 @@ package com.ba.item.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import com.ba.api.client.ShopClient;
@@ -16,8 +15,6 @@ import com.ba.common.enums.Status;
 import com.ba.common.exception.CommonException;
 import com.ba.common.utils.BeanUtils;
 import com.ba.common.utils.OssTool;
-import com.ba.common.utils.Result;
-import com.ba.common.utils.UserContext;
 import com.ba.item.constants.ItemConstants;
 import com.ba.item.domain.dto.ItemSaveDTO;
 import com.ba.item.domain.dto.OrderDetailDTO;
@@ -36,13 +33,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
-import static com.ba.common.constant.RedisConstants.CACHE_ITEM_KEY;
-import static com.ba.common.constant.RedisConstants.CACHE_ITEM_TTL;
+import static com.ba.common.constant.RedisConstants.*;
 
 /**
  * <p>
@@ -60,6 +55,21 @@ public class ItemServiceImpl extends ServiceImpl<ItemMapper, Item> implements II
     private final OssTool ossTool;
 
     private final StringRedisTemplate redisTemplate;
+
+    /** 限量商品预扣脚本：文件在 resources/scripts 下，ClassPathResource 按 target/classes 相对路径找 */
+    private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long> SECKILL_SCRIPT;
+    static {
+        SECKILL_SCRIPT = new org.springframework.data.redis.core.script.DefaultRedisScript<>();
+        SECKILL_SCRIPT.setLocation(new org.springframework.core.io.ClassPathResource("scripts/seckill.lua"));
+        SECKILL_SCRIPT.setResultType(Long.class);
+    }
+    /** 回补脚本：SREM 判重成功才 INCR，消费者重试不会还两次库存 */
+    private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long> SECKILL_RESTORE_SCRIPT;
+    static {
+        SECKILL_RESTORE_SCRIPT = new org.springframework.data.redis.core.script.DefaultRedisScript<>();
+        SECKILL_RESTORE_SCRIPT.setLocation(new org.springframework.core.io.ClassPathResource("scripts/seckill_restore.lua"));
+        SECKILL_RESTORE_SCRIPT.setResultType(Long.class);
+    }
     private final ShopClient shopClient;
 
     @Override
@@ -427,6 +437,154 @@ public class ItemServiceImpl extends ServiceImpl<ItemMapper, Item> implements II
             vo.setMainImage(ossTool.urlOf(vo.getMainImage()));
         });
         return voList;
+    }
+
+    @Override
+    public void addLimitItem(List<Item> Items) {
+        Long shopId = shopClient.getShopId().getData();
+        if (shopId == null) {
+            throw new CommonException(ExceptionEnum.SHOP_NOT_FOUND);
+        }
+        if (CollUtil.isEmpty(Items)) {
+            throw new CommonException(ExceptionEnum.UNKNOWN_ERROR);
+        }
+
+        //收集id
+        List<Long> ids = new ArrayList<>();
+        for (Item item : Items) {
+            if (item == null || item.getId() == null) {
+                throw new CommonException(ExceptionEnum.UNKNOWN_ERROR);
+            }
+            ids.add(item.getId());
+        }
+        ids = ids.stream().distinct().collect(Collectors.toList());
+        // 校验归属
+        List<Item> orignItems = lambdaQuery()
+                .in(Item::getId, ids)
+                .eq(Item::getShopId, shopId)
+                .list();
+
+        if (orignItems.size() != ids.size()) {
+            throw new CommonException(ExceptionEnum.NO_PERMISSIONS); // 有不属于该店铺的，或者不存在
+        }
+        // 把旧数据转成 Map，方便后续根据 id 快速提取对比
+        Map<Long, Item> ItemMap = orignItems.stream()
+                .collect(Collectors.toMap(Item::getId, item -> item));
+
+        List<Item> updateList = new ArrayList<>();
+        for (Item item : Items) {
+            Item orignItem = ItemMap.get(item.getId());
+            if(orignItem.getPrice().compareTo(item.getSeckillPrice()) < 0) {
+                throw new CommonException(ExceptionEnum.PRICE_NOT_RIGHT);
+            }
+            if(orignItem.getStock()<item.getSeckillStock()){
+                throw new CommonException(ExceptionEnum.STOCK_NOT_RIGHT);
+            }
+            //划拨：活动名额从普通库存里"扣出来"，一条原子 UPDATE 同时完成
+            //归属复查 + stock>=num 防并发超拨 + 设置限量价。之后秒杀只动 seckill_stock，不再双扣。
+            //⚠️ 必须先于 setIfAbsent 预热成功再算数 —— 见方法末尾的补偿顺序说明
+            int moved = baseMapper.allocateSeckill(item.getId(), shopId, item.getSeckillStock(), item.getSeckillPrice());
+            if (moved == 0) {
+                //并发下别的请求刚把库存买走/划拨走了：当场拒绝，顾客侧永远不会"有名额落不了单"
+                throw new CommonException(ExceptionEnum.STOCK_NOT_RIGHT);
+            }
+            Item update = new Item();
+            update.setId(item.getId());
+            update.setSeckillPrice(item.getSeckillPrice());
+            update.setSeckillStock(item.getSeckillStock());
+            updateList.add(update);
+        }
+
+        boolean updated = updateBatchById(updateList);
+
+        //Redis 预热的时机很关键：DB 划拨+写入成功后才灌缓存（setIfAbsent 防覆盖正在扣的余量）。
+        //若此处 Redis 失败而 DB 已成功 → 活动页显示售罄但 DB 有名额：可接受方向（少卖不误卖），
+        //商家重新提交一次活动即可修复；反向（Redis 有 DB 无）才是超卖方向，被上面的先决顺序挡住。
+        if (updated) {
+            for (Item item : Items) {
+                redisTemplate.opsForValue().setIfAbsent(
+                        SECKILL_STOCK_KEY + item.getId(), item.getSeckillStock().toString());
+                log.info("写入秒杀库存: key={}, value={}", SECKILL_STOCK_KEY + item.getId(), item.getSeckillStock());
+            }
+        }
+    }
+
+    @Override
+    public PageResult<ItemVO> pageLimitItems(Long shopId, PageQuery query) {
+        if (shopId == null) {
+            throw new CommonException(ExceptionEnum.SHOP_NOT_FOUND);
+        }
+        //只查设置过限时价的商品；seckill_stock 已抢完(0)的也返回 —— 商家要看到"已结束"的活动，
+        //过滤掉反而让商家以为活动消失了。deleted=0 由 @TableLogic 自动附加
+        Page<Item> page = query.toMpPageDefaultSortByCreateTimeDesc();
+        lambdaQuery()
+                .eq(Item::getShopId, shopId)
+                .isNotNull(Item::getSeckillPrice)
+                .page(page);
+
+        return PageResult.of(page, po -> {
+            ItemVO vo = BeanUtil.copyProperties(po, ItemVO.class);
+            vo.setMainImage(ossTool.urlOf(po.getMainImage()));
+            return vo;
+        });
+    }
+
+    @Override
+    public int seckillPreDeduct(Long itemId, Long customerId) {
+        //keys 必须走 KEYS[]（cluster 路由要求），脚本内用 KEYS[1]/KEYS[2] 引用
+        Long r = redisTemplate.execute(SECKILL_SCRIPT,
+                List.of(SECKILL_STOCK_KEY + itemId, SECKILL_ORDER_KEY + itemId),
+                String.valueOf(customerId));
+        //execute 理论不返回 null（脚本必回数字），null 按售罄兜底而不是 NPE
+        return r == null ? 1 : r.intValue();
+    }
+
+    @Override
+    public int seckillRestore(Long itemId, Long customerId) {
+        Long r = redisTemplate.execute(SECKILL_RESTORE_SCRIPT,
+                List.of(SECKILL_STOCK_KEY + itemId, SECKILL_ORDER_KEY + itemId),
+                String.valueOf(customerId));
+        //null 视为"未发生回补"返回 0，与幂等空转同语义 —— 宁可少还不许多还
+        return r == null ? 0 : r.intValue();
+    }
+
+    @Override
+    public int deductSeckillStock(Long itemId) {
+        return baseMapper.deductSeckillStock(itemId);
+    }
+
+    @Override
+    public void cancelSeckill(Long itemId, Long shopId) {
+        //原子"回拨+清空"：affected=0 说明没有进行中的活动（或不属于本店），幂等空转不报错
+        if (baseMapper.cancelSeckill(itemId, shopId) == 0) {
+            return;
+        }
+        //删 Redis 名额与已购集合 —— 活动没了，一人一份的名单也该作废（重开活动时重新划拨重新计）
+        redisTemplate.delete(List.of(SECKILL_STOCK_KEY + itemId, SECKILL_ORDER_KEY + itemId));
+        log.info("取消限量活动, itemId={}, shopId={}", itemId, shopId);
+    }
+
+    /**
+     * 顾客端限时购列表：按店铺查全部秒杀品，不分页、不过滤库存。
+     * ⚠️ 刻意不加 seckill_stock > 0 —— 售罄商品要留在列表里显示"已抢光"，整排消失反而像数据丢了；
+     * "是否还能买"由前端按 seckillStock<=0 判断（抢购接口侧仍会做权威校验，前端判断只为展示）。
+     */
+    @Override
+    public List<ItemBriefVO> listPublicLimitItems(Long shopId) {
+        if (shopId == null) {
+            throw new CommonException(ExceptionEnum.FORMAT_ERROR);
+        }
+        //status 硬编码上架：不接受外部参数，防顾客看到未发布商品的秒杀信息
+        List<Item> items = lambdaQuery()
+                .eq(Item::getShopId, shopId)
+                .eq(Item::getStatus, Status.ENABLED)
+                .isNotNull(Item::getSeckillPrice)
+                .list();
+        return items.stream().map(po -> {
+            ItemBriefVO vo = BeanUtil.copyProperties(po, ItemBriefVO.class);
+            vo.setMainImage(ossTool.urlOf(po.getMainImage()));
+            return vo;
+        }).toList();
     }
 
     /**

@@ -62,6 +62,12 @@ public class OrderController {
         return Result.success(orderService.createOrder(orderFormDTO));
     }
 
+    @Operation(summary = "创建抢购订单")
+    @PostMapping("seckill")
+    public Result<Long> createSeckillOrder(@RequestParam Long addressId, @RequestParam Long itemId){
+        return Result.success(orderService.createSeckillOrder(addressId,itemId));
+    }
+
     @Operation(summary = "商家端本店订单列表",
             description = "店铺由登录态反查；status 不传为全部，可配合待发货等 tab 筛选。明细只含本店条目，不含顾客身份字段")
     @GetMapping("shop/list")

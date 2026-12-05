@@ -47,6 +47,39 @@ public interface ItemMapper extends BaseMapper<Item> {
     int deductStock(@Param("itemId") Long itemId, @Param("num") Integer num);
 
     /**
+     * 秒杀落库扣减：只扣活动库存。
+     *
+     * ⚠️ 库存模型（与商家设置活动时对齐）：seckill_stock 是创建活动时从普通 stock
+     *   "划拨"出来的独立名额池 —— 划拨那一刻普通库存已经扣过，这里再动 stock 就是双扣。
+     *   sales +1 保留：销量以真实落单计，Redis 预扣阶段不计。
+     *   affected=0 只剩一种含义：活动库存耗尽（Redis 丢数据后的漂移防线）。
+     */
+    @Update("UPDATE item SET seckill_stock = seckill_stock - 1, sales = sales + 1 " +
+            "WHERE id = #{itemId} AND seckill_stock > 0 AND deleted = 0")
+    int deductSeckillStock(@Param("itemId") Long itemId);
+
+    /**
+     * 活动创建时的库存划拨：stock - num、seckill_stock/seckill_price 同步写入。
+     * 条件 UPDATE 原子完成三件事：归属校验(shop_id)、防超拨(stock>=num)、防覆盖进行中活动
+     * （seckill_stock IS NULL OR =0 —— 活动有剩余名额时要求商家先取消再重设，避免两笔活动混账）。
+     */
+    @Update("UPDATE item SET stock = stock - #{num}, seckill_stock = #{num}, seckill_price = #{price} " +
+            "WHERE id = #{itemId} AND shop_id = #{shopId} AND deleted = 0 AND stock >= #{num} " +
+            "AND (seckill_stock IS NULL OR seckill_stock = 0)")
+    int allocateSeckill(@Param("itemId") Long itemId, @Param("shopId") Long shopId,
+                        @Param("num") Integer num, @Param("price") java.math.BigDecimal price);
+
+    /**
+     * 取消限量活动：未售出的活动名额回拨给普通库存（一条 UPDATE 原子完成两列迁移）。
+     * seckill_stock/seckill_price 置 NULL 同时表示"非限时商品"——列表页的 IS NOT NULL
+     * 过滤依赖这个语义，所以不能留着余量不清。WHERE 带 shop_id 做归属校验。
+     */
+    @Update("UPDATE item SET stock = stock + COALESCE(seckill_stock, 0), " +
+            "seckill_stock = NULL, seckill_price = NULL " +
+            "WHERE id = #{itemId} AND shop_id = #{shopId} AND deleted = 0 AND seckill_stock IS NOT NULL")
+    int cancelSeckill(@Param("itemId") Long itemId, @Param("shopId") Long shopId);
+
+    /**
      * 回滚库存（下单失败补偿、订单取消/超时）。与 deductStock 对称。
      * 不做上限校验：加回去不会超过原始库存。
      */

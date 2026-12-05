@@ -53,4 +53,11 @@ public class ItemDTO {
 
     @Schema(description   = "状态：0-下架，1-上架")
     private Status status;
+
+    //秒杀链路字段（trade 消费者定价用；queryItemByIds 的 BeanUtils.copyList 按名自动带出）
+    @Schema(description   = "限量价（元），null=非限时商品")
+    private java.math.BigDecimal seckillPrice;
+
+    @Schema(description   = "限量剩余库存")
+    private Integer seckillStock;
 }

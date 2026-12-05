@@ -56,6 +56,34 @@ public class ItemClientFallbackFactory implements FallbackFactory <ItemClient> {
             }
 
             /**
+             * ⚠️ 预扣绝不能静默降级！返回"售罄(1)"看似保守，实际会把 Redis 抖动
+             * 伪装成正常业务结果（顾客看到"已抢光"而没人知道是故障），且调用方无从分辨。
+             * 与 deductStock 同理：抛异常让抢购失败中止，可追溯。
+             */
+            @Override
+            public Result<Integer> seckillPreDeduct(Long itemId, Long customerId) {
+                log.error("限量商品预扣失败, itemId={}, customerId={}", itemId, customerId, cause);
+                throw new CommonException(ExceptionEnum.UNKNOWN_ERROR);
+            }
+
+            /**
+             * ⚠️ 回补绝不能静默降级！返回"空转(0)"看起来无害，实际是 Redis 名额没还、
+             * 顾客被误锁一人一份 —— 故障被伪装成业务状态且无从发现。抛出让重试机制接手。
+             */
+            @Override
+            public Result<Integer> seckillRestore(Long itemId, Long customerId) {
+                log.error("限量商品回补失败, itemId={}, customerId={} —— 需人工核对库存", itemId, customerId, cause);
+                throw new CommonException(ExceptionEnum.UNKNOWN_ERROR);
+            }
+
+            /** DB 双扣不能降级：affected 拿不到就当扣减失败处理比默认成功安全，但必须让调用方感知 */
+            @Override
+            public Result<Integer> deductSeckillStock(Long itemId) {
+                log.error("秒杀DB扣减失败, itemId={}", itemId, cause);
+                throw new CommonException(ExceptionEnum.UNKNOWN_ERROR);
+            }
+
+            /**
              * 搜索可以安全降级为空结果：调用方（shop-service）会返回"暂无搜索结果"。
              * ⚠️ total 给 0 而不是抛异常 —— 搜索是读操作，下游抖动不该让页面报错。
              */

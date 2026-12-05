@@ -10,8 +10,6 @@ spring:
       - optional:nacos:ba-exclude.yaml
   cloud:
     nacos:
-      #中间件地址与账号一律走环境变量占位（.env 注入，见 readme），真实值不进公开仓库；
-      #本地未配置这些变量时服务起不来属预期行为
       server-addr: ${NACOS_SERVER_ADDR}
       discovery:
         namespace: zjw-dev
@@ -28,3 +26,5 @@ ba:
   jwt:
     pub-key-location: classpath:ba-public.cer
     token-ttl: 30m
+  redis:
+    pw: ${REDIS_PASSWORD}

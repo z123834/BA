@@ -32,9 +32,12 @@ public enum ExceptionEnum {
     CATEGORY_NOT_FOUND(6004,"分类不存在"),
     CATEGORY_IS_EXIST(6005,"分类已存在"),
     ITEM_ON_SALE_NOT_DELETABLE(6006,"上架中的商品不能删除，请先下架"),
-    ITEM_NOT_ENOUGH(6008,"商品库存不足，请调整购买数量"),
+    ITEM_NOT_ENOUGH(6008,"商品库存不足"),
     BALANCE_NOT_ENOUGH(6009,"账户余额不足，请先充值"),
     SHOP_IS_EXIST(6007,"同一账号不能创建多个店铺"),
+    PRICE_NOT_RIGHT(6008,"限时商品价格不能大于原价"),
+    STOCK_NOT_RIGHT(6009,"限时库存不能大于商品库存"),
+    ITEM_PURCHASED(6010,"一人限量一份"),
 
     // ================= 优惠券模块 (700x) =================
     TIME_IS_NULL(7001,"固定日期模式下，必须填写开始时间和结束时间"),

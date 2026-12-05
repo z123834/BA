@@ -1,7 +1,9 @@
 package com.ba.api.config;
 
 import cn.hutool.core.util.StrUtil;
+import com.ba.common.enums.IdentityKind;
 import com.ba.common.properties.JwtProperties;
+import com.ba.common.utils.CustomerContext;
 import com.ba.common.utils.UserContext;
 import feign.Logger;
 import feign.RequestInterceptor;
@@ -25,6 +27,15 @@ public class DefaultFeignConfig {
             Long userId = UserContext.getUserId();
             if (userId != null) {
                 template.header("user-info", userId.toString());
+            }
+            //MQ 消费线程等无请求上下文的场景：HTTP 入口拦截器不会运行，CustomerContext 由
+            //listener 手工重建（见 SeckillOrderListener），但这里不读它的话身份头就发不出去，
+            //下游 CUSTOMER_ONLY 接口收到裸请求 → code=9998、data=null，故障表现成"地址不存在"。
+            //商家抢购链路同样可能走异步，两个 Context 都兜。
+            Long customerId = CustomerContext.getCustomerId();
+            if (customerId != null) {
+                template.header(JwtProperties.INFO_HEADER, customerId.toString());
+                template.header(JwtProperties.TYPE_HEADER, IdentityKind.CUSTOMER.getValue());
             }
             forwardAuthHeaders(template);
         };

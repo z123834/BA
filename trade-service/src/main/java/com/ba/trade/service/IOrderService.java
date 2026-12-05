@@ -4,6 +4,7 @@ import com.ba.common.domain.PageQuery;
 import com.ba.trade.domain.dto.OrderFormDTO;
 import com.ba.common.enums.OrderStatus;
 import com.ba.trade.domain.po.Order;
+import com.ba.trade.domain.po.SeckillMsg;
 import com.ba.trade.domain.vo.OrderVO;
 import com.baomidou.mybatisplus.extension.service.IService;
 
@@ -85,4 +86,8 @@ public interface IOrderService extends IService<Order> {
      * 本方法不猜身份 —— 与 checkoutSnapshot/tryCalculate 同一口径：谁调用谁证明归属。
      */
     com.ba.api.domain.ShopMetricsDTO shopMetrics(Long shopId, int days);
+
+    Long createSeckillOrder(Long addressId, Long itemId);
+
+    void SeckillOrder(SeckillMsg msg);
 }

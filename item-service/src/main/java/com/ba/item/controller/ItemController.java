@@ -13,6 +13,7 @@ import com.ba.common.enums.AccessKind;
 import com.ba.common.utils.Result;
 import com.ba.item.domain.dto.ItemSaveDTO;
 import com.ba.item.domain.dto.OrderDetailDTO;
+import com.ba.item.domain.po.Item;
 import com.ba.item.domain.vo.ItemBriefVO;
 import com.ba.item.domain.vo.ItemVO;
 import com.ba.item.service.IItemService;
@@ -184,6 +185,30 @@ public class ItemController {
         return Result.success(itemService.searchShopIds(keyword, query));
     }
 
+    @Operation(summary = "限量商品预扣（内部）", description = "Lua 原子判库存+一人一份+扣减；返回码 0成功/1售罄/2重复，不抛业务异常。不要加入网关白名单")
+    @PutMapping("/inner/seckill/pre-deduct")
+    //ANY：顾客 token 经 trade Feign 透传过来，身份校验在 trade 入口已完成，这里只认资源归属参数
+    @RequireIdentity(AccessKind.ANY)
+    public Result<Integer> seckillPreDeduct(@RequestParam("itemId") Long itemId,
+                                            @RequestParam("customerId") Long customerId) {
+        return Result.success(itemService.seckillPreDeduct(itemId, customerId));
+    }
+
+    @Operation(summary = "限量商品回补（内部）", description = "落单失败时由 trade 消费者调用；Lua 内 SREM 判重成功才 INCR，重复调用幂等。不要加入网关白名单")
+    @PutMapping("/inner/seckill/restore")
+    @RequireIdentity(AccessKind.ANY)   //调用方是 trade 服务线程，无用户上下文，靠内部路径+不入白名单控制暴露面
+    public Result<Integer> seckillRestore(@RequestParam("itemId") Long itemId,
+                                          @RequestParam("customerId") Long customerId) {
+        return Result.success(itemService.seckillRestore(itemId, customerId));
+    }
+
+    @Operation(summary = "秒杀DB双扣（内部）", description = "stock 与 seckill_stock 同条 UPDATE 各扣1、sales+1；affected=0 表示任一不足或活动已失效")
+    @PutMapping("/inner/seckill/deduct-db")
+    @RequireIdentity(AccessKind.ANY)
+    public Result<Integer> deductSeckillStock(@RequestParam("itemId") Long itemId) {
+        return Result.success(itemService.deductSeckillStock(itemId));
+    }
+
     @Operation(summary = "批量扣减库存（内部）", description = "任一商品不足则整批失败并回滚已扣部分；不要加入网关白名单")
     @PutMapping("/inner/stock/deduct")
     //返回 Result 而不是 void：Feign 调用方要靠 code 区分"库存不足"和其它异常。
@@ -199,5 +224,34 @@ public class ItemController {
     public Result<List<ItemBriefVO>> getHotItem(){
         return Result.success(itemService.getHotItem());
     }
+
+    @Operation(summary = "添加限量商品")
+    @PutMapping("limit")
+    public Result addLimitItem(@RequestBody List<Item> Items){
+        itemService.addLimitItem(Items);
+        return Result.success();
+    }
+
+    @Operation(summary = "取消限量活动", description = "未售名额回拨普通库存并清除 Redis 预热；无进行中活动时静默成功")
+    @DeleteMapping("limit/{id}")
+    public Result cancelLimitItem(@PathVariable Long id) {
+        itemService.cancelSeckill(id, shopClient.getShopId().getData());
+        return Result.success();
+    }
+
+    @Operation(summary = "查询限量商品(商家)", description = "本店设置过限时价的商品分页，含已抢完的（活动已结束）")
+    @GetMapping("limit")
+    public Result<PageResult<ItemVO>> selectLimitItems(PageQuery query){
+        Long shopId = shopClient.getShopId().getData();
+        return Result.success(itemService.pageLimitItems(shopId, query));
+    }
+
+    @Operation(summary = "查询限量商品(顾客)", description = "按店铺返回全部秒杀品（含已抢光的），不分页；是否售罄由前端按 seckillStock<=0 判断")
+    @GetMapping("public/limit")
+    @RequireIdentity(AccessKind.ANY)   //与 /items/public 同口径：浏览免登录
+    public Result<List<ItemBriefVO>> publicLimitItems(@RequestParam("shopId") Long shopId){
+        return Result.success(itemService.listPublicLimitItems(shopId));
+    }
+
 
 }

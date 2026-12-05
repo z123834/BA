@@ -53,4 +53,10 @@ public class ItemVO {
      */
     @Schema(description   = "状态：0-下架，1-上架")
     private Status status;
+
+    @Schema(description   = "限时价（元），null=非限时商品")
+    private BigDecimal seckillPrice;
+
+    @Schema(description   = "限时剩余库存")
+    private Integer seckillStock;
 }

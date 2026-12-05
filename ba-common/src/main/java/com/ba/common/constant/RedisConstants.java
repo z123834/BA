@@ -64,6 +64,8 @@ public class RedisConstants {
     public static final String VOUCHER_RECEIVED_KEY = "voucher:received:";
 
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
+    /** 限量商品已购顾客集合（Lua 内打标；消费者失败回补时 SREM） */
+    public static final String SECKILL_ORDER_KEY = "seckill:order:";
     public static final String BLOG_LIKED_KEY = "blog:liked:";
     public static final String FEED_KEY = "feed:";
     public static final String SHOP_GEO_KEY = "shop:geo:";

@@ -107,4 +107,43 @@ public interface IItemService extends IService<Item> {
     PageResult<Long> searchShopIds(String keyword, PageQuery query);
 
     List<ItemBriefVO> getHotItem();
+
+    void addLimitItem(List<Item> Items);
+
+    /** 商家端：本店限时商品分页（seckill_price 已设置即视为参与过，含已抢完的） */
+    PageResult<ItemVO> pageLimitItems(Long shopId, PageQuery query);
+
+    /**
+     * 顾客端：指定店铺的在售限时商品，全量返回不分页（单店秒杀品天然有上限）。
+     * 不做库存过滤与排序 —— "已卖完"由前端按 seckillStock<=0 判断展示，
+     * 列表要保留售罄商品（显示"已抢光"比整排消失体验好），也不接受外部 status/sortBy。
+     */
+    List<ItemBriefVO> listPublicLimitItems(Long shopId);
+
+    /**
+     * 限量商品预扣（Lua 原子：判库存+一人一份+扣减+打标）。
+     * 返回 0 成功 / 1 售罄或未预热 / 2 重复抢购 —— 由调用方（trade）翻译成业务错误，
+     * 本方法不抛异常：三种结果都是正常业务态，不是故障。
+     */
+    int seckillPreDeduct(Long itemId, Long customerId);
+
+    /**
+     * 限量商品回补（Lua 原子：SREM 判重成功才 INCR，重复调用不会还两次库存）。
+     * 返回 1 回补成功 / 0 本就不在已购集合（幂等空转）。
+     */
+    int seckillRestore(Long itemId, Long customerId);
+
+    /**
+     * 秒杀落库专用扣减：普通 stock 与 seckill_stock 同一条 UPDATE 各扣 1，
+     * 双条件（stock>=1 AND seckill_stock>0）保证任一不足即 affected=0。
+     * sales 只在这里 +1 —— Redis 预扣不算销量，避免双计。
+     * @return affected rows，0 = 库存不足/无活动/已删除 → 消费者据此抛异常走回补
+     */
+    int deductSeckillStock(Long itemId);
+
+    /**
+     * 商家取消限量活动：未售名额回拨普通库存、seckill_* 置 NULL，并删除 Redis 预热 key。
+     * 与创建时的划拨对称 —— 名额从哪来回哪去，账不留悬空。
+     */
+    void cancelSeckill(Long itemId, Long shopId);
 }

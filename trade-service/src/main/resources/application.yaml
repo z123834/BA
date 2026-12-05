@@ -9,6 +9,7 @@ spring:
       - optional:nacos:ba-swagger.yaml
       - optional:nacos:ba-log.yaml
       - optional:nacos:ba-redis.yaml
+      - optional:nacos:ba-mq.yaml
   cloud:
     nacos:
       #中间件地址与账号一律走环境变量占位（.env 注入，见 readme），真实值不进公开仓库；
@@ -28,3 +29,5 @@ ba:
     package: com.ba.trade.controller
   db:
     database: ba-trade
+  redis:
+    pw: ${REDIS_PASSWORD}

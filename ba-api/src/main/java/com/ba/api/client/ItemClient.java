@@ -55,6 +55,24 @@ public interface ItemClient {
     Result<Void> deductStock(@RequestBody List<OrderDetailDTO> items);
 
     /**
+     * 限量商品预扣（Lua：判库存+一人一份+扣减+打标，一次往返原子完成）。
+     * 返回码语义由调用方翻译成业务错误：0 成功 / 1 售罄或未预热 / 2 重复抢购。
+     * ⚠️ 内部接口，不要加入网关白名单 —— 它直接改 Redis 库存。
+     */
+    @PutMapping("/items/inner/seckill/pre-deduct")
+    Result<Integer> seckillPreDeduct(@RequestParam("itemId") Long itemId,
+                                     @RequestParam("customerId") Long customerId);
+
+    /** 限量商品回补（落单失败时调用；Lua 幂等，重复调用不会还两次库存）。返回 1 已回补 / 0 空转 */
+    @PutMapping("/items/inner/seckill/restore")
+    Result<Integer> seckillRestore(@RequestParam("itemId") Long itemId,
+                                   @RequestParam("customerId") Long customerId);
+
+    /** 秒杀 DB 双扣：stock 与 seckill_stock 同条 UPDATE 各扣 1、sales+1；返回 affected rows（0=不足） */
+    @PutMapping("/items/inner/seckill/deduct-db")
+    Result<Integer> deductSeckillStock(@RequestParam("itemId") Long itemId);
+
+    /**
      * 关键词搜商品，返回拥有匹配上架商品的店铺 id（去重分页）。
      * ⚠️ 返回的 ids 已按 DISTINCT shop_id 分页，调用方不要再对结果做二次去重或截断。
      */

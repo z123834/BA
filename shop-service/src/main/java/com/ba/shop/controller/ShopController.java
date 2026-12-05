@@ -90,15 +90,12 @@ public class ShopController {
         return Result.success(shopService.searchShopsByItem(keyword, query));
     }
 
-
-
     @Operation(summary = "店铺名称快照批量查询（内部）", description = "供购物车/订单标注店名；需顾客身份，且不要加入网关白名单")
     @PostMapping("inner/snapshots")
     @RequireIdentity(AccessKind.CUSTOMER_ONLY)
     public Result<List<ShopSnapshotDTO>> snapshots(@RequestBody List<Long> ids) {
         return Result.success(shopService.listSnapshotsByIds(ids));
     }
-
 
     @Operation(summary = "顾客端店铺列表", description = "分页返回营业中的店铺，仅含展示字段；categoryId 不传为全部")
     @GetMapping("list")

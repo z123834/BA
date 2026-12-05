@@ -72,6 +72,12 @@ public class Item implements Serializable {
     @Schema(description   = "状态：0-下架，1-上架")
     private Status status;
 
+    @Schema(description   = "限时价格")
+    private BigDecimal seckillPrice;
+
+    @Schema(description   = "限时库存")
+    private Integer seckillStock;
+
     @Schema(description   = "创建时间")
     private LocalDateTime createTime;
 

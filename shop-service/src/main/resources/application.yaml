@@ -17,8 +17,6 @@ spring:
       - optional:nacos:ba-oss.yaml
   cloud:
     nacos:
-      #中间件地址与账号一律走环境变量占位（.env 注入，见 readme），真实值不进公开仓库；
-      #本地未配置这些变量时服务起不来属预期行为
       server-addr: ${NACOS_SERVER_ADDR}
       discovery:
         namespace: zjw-dev
@@ -40,7 +38,6 @@ ba:
     id: ${OSS_KEY_ID}
     pw: ${OSS_KEY_SECRET}
   ai:
-    #本地 yaml 直配，不走 Nacos。key 仍从环境变量取（.env / IDEA 运行配置），不要把明文 key 提交进 git
     enable: true
     base-url: https://api.deepseek.com
     model: deepseek-chat

@@ -35,4 +35,11 @@ public class ItemBriefVO {
     @Schema(description   = "状态：0-下架，1-上架")
     private Status status;
 
+    //限时购字段：列表页要显示划线价与剩余量，缺了前端只能点进详情才知道是秒杀品
+    @Schema(description   = "限时价（元），null=非限时商品")
+    private BigDecimal seckillPrice;
+
+    @Schema(description   = "限时剩余库存；null=非限时商品")
+    private Integer seckillStock;
+
 }

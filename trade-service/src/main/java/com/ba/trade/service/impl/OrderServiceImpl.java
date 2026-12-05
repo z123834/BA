@@ -27,27 +27,27 @@ import com.ba.trade.domain.dto.OrderFormDTO;
 import com.ba.trade.domain.po.Order;
 import com.ba.trade.domain.po.OrderDetail;
 import com.ba.trade.domain.po.OrderLogistics;
+import com.ba.trade.domain.po.SeckillMsg;
 import com.ba.trade.domain.vo.OrderVO;
 import com.ba.trade.mapper.OrderMapper;
 import com.ba.trade.service.IOrderDetailService;
 import com.ba.trade.service.IOrderLogisticsService;
 import com.ba.trade.service.IOrderService;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.stream.Collectors;
 
 /**
@@ -76,6 +76,8 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     private final ShopClient shopClient;
 
     private final VoucherClient voucherClient;
+
+    private final RabbitTemplate rabbitTemplate;
 
 
     @Override
@@ -564,6 +566,106 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
                 .isNotNull(Order::getUserVoucherId)
                 .count()));
         return m;
+    }
+
+    @Override
+    public Long createSeckillOrder(Long addressId, Long itemId) {
+        //1.redis预扣，一人一单
+        //  trade 只编排：Feign 调 item 的 Lua 接口，与 deductStock 同构。
+        Long customerId = CustomerContext.getCustomerId();
+        if (customerId == null) {
+            throw new CommonException(ExceptionEnum.USER_NOT_LOGIN);
+        }
+        Result<Integer> res = itemClient.seckillPreDeduct(itemId, customerId);
+        int r = (res == null || res.getData() == null) ? 1 : res.getData();
+        //2.判断结果：0 有资格；1 售罄/未预热；2 重复抢购
+        if (r == 1) {
+            throw new CommonException(ExceptionEnum.ITEM_NOT_ENOUGH);
+        }
+        if (r == 2) {
+            throw new CommonException(ExceptionEnum.ITEM_PURCHASED);
+        }
+        //3.生成订单号，异步落库
+        long orderId = IdWorker.getId();
+        SeckillMsg msg = new SeckillMsg();
+        msg.setItemId(itemId);
+        msg.setAddressId(addressId);
+        msg.setOrderId(orderId);
+        msg.setCustomerId(customerId);
+        try {
+            rabbitTemplate.convertAndSend("seckillOrder.direct", "createOrder", msg);
+        } catch (Exception e) {
+            //发送失败 = Redis 名额已占但订单永远不会生成。必须就地回补，
+            //否则该顾客被一人一份锁死、库存凭空少一件 —— 只 log 不回补是漏账
+            log.error("秒杀消息投递失败，回补预扣, orderId={}", orderId, e);
+            try {
+                itemClient.seckillRestore(itemId, customerId);
+            } catch (Exception re) {
+                log.error("回补也失败，需人工核对 seckill:{stock/order}:{} itemId={} customerId={}",
+                        itemId, itemId, customerId, re);
+            }
+            throw new CommonException(ExceptionEnum.UNKNOWN_ERROR);
+        }
+        //4.返回订单号
+        return orderId;
+
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void SeckillOrder(SeckillMsg msg) {
+        //0.幂等前置闸：预生成 id 已存在 = 消息重放，直接吞掉。
+        //  （兜底还有第4步 INSERT 主键冲突 —— 双保险，但先查一次能少打一条必然失败的 INSERT）
+        if (getById(msg.getOrderId()) != null) {
+            log.warn("秒杀消息重复消费，忽略, orderId={}", msg.getOrderId());
+            return;
+        }
+
+        //1.查商品并校验活动仍有效（价格以 DB 为准，绝不采信消息里可能过期的金额）
+        List<ItemDTO> items = itemClient.queryItemByIds(List.of(msg.getItemId()));
+        ItemDTO item = CollUtil.isEmpty(items) ? null : items.get(0);
+        if (item == null || item.getStatus() != Status.ENABLED) {
+            throw new CommonException(ExceptionEnum.ITEM_NOT_FOUND);   //下架/删除 → 走回补
+        }
+
+        //2.DB 双扣（stock+seckill_stock 同条 UPDATE，最后一道防线）。
+        Result<Integer> deducted = itemClient.deductSeckillStock(msg.getItemId());
+        if (deducted == null || deducted.getData() == null || deducted.getData() == 0) {
+            throw new CommonException(ExceptionEnum.ITEM_NOT_ENOUGH);
+        }
+
+        //3.地址快照（复用普通下单逻辑，归属校验一字不改）
+        OrderLogistics logisticsTemplate = buildLogistics(msg.getAddressId(), msg.getCustomerId());
+
+        //4.订单头：id 用预生成值（幂等的根），金额存限量价
+        Order order = new Order();
+        order.setId(msg.getOrderId());
+        order.setUserId(msg.getCustomerId());
+        order.setShopId(item.getShopId());
+        order.setStatus(OrderStatus.UNPAID);
+        order.setPostFee(BigDecimal.ZERO);
+        BigDecimal seckillPrice = item.getSeckillPrice();
+        if (seckillPrice == null) {
+            throw new CommonException(ExceptionEnum.FORMAT_ERROR);   //活动已被取消
+        }
+        order.setTotalFee(seckillPrice.setScale(2, RoundingMode.HALF_UP));
+        save(order);
+
+        //5.明细：数量固定 1；price 覆盖成限量价 —— 历史账单必须记成交价而非原价
+        Map<Long, Integer> numMap = Map.of(msg.getItemId(), 1);
+        ItemDTO priceView = new ItemDTO();
+        BeanUtil.copyProperties(item, priceView);
+        priceView.setPrice(seckillPrice);
+        detailService.saveBatch(buildDetails(order.getId(), List.of(priceView), numMap));
+
+        //6.物流快照
+        OrderLogistics logistics = new OrderLogistics();
+        BeanUtil.copyProperties(logisticsTemplate, logistics);
+        logistics.setOrderId(order.getId());
+        logisticsService.save(logistics);
+
+        log.info("秒杀落单成功, orderId={}, itemId={}, customerId={}",
+                msg.getOrderId(), msg.getItemId(), msg.getCustomerId());
     }
 
     @Override

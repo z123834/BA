@@ -39,8 +39,14 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         //1.获取request
         ServerHttpRequest request = exchange.getRequest();
+        String path = request.getPath().toString();
+        if (path.contains("/inner/")) {
+            exchange.getResponse().setStatusCode(HttpStatus.NOT_FOUND);
+            return exchange.getResponse().setComplete();
+        }
+
         //2.判断是否要登录拦截
-        if (isExculde(request.getPath().toString())) {
+        if (isExculde(path)) {
             //放行
             return chain.filter(exchange);
         }
